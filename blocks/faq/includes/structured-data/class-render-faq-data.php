@@ -37,9 +37,7 @@ class Render_FAQ_Data {
 		$schema = array(
 			'@context'   => 'https://schema.org/',
 			'@type'      => 'FAQPage',
-			'mainEntity' => [
-				$faq_schemas,
-			],
+			'mainEntity' => $faq_schemas,
 		);
 
 		echo '<script type="application/ld+json">';
