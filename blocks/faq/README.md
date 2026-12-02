@@ -12,3 +12,7 @@ Any page containing at least one FAQ block automatically gets [FAQPage](https://
 `faq.php` wires the pair up only when needed, checking `has_block( 'cata/faq' )` at `wp_body_open`, so the `render_block` filter costs nothing on FAQ-free pages. The `cata_blocks_support_faq_block` filter disables the block entirely.
 
 The plugin ships the editor experience, markup, Inline style, and structured data; front-end typography and spacing come from the theme.
+
+## Regression check
+
+Run `php blocks/faq/tests/structured-data.php` from the plugin root. The WordPress-free harness executes the real collector and renderer and checks that the emitted FAQPage JSON-LD carries `mainEntity` as a flat list of `Question` objects (one per FAQ block, each with an `Answer`), and that a page without FAQ content prints no schema.
