@@ -329,6 +329,34 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 	opacity: 0.8;
 }
 
+// Keep the image visible in a short landscape window. Long credits remain
+// scrollable, above the whole-image navigation targets.
+@media ( min-width: 600px ) {
+	.wp-block-cata-image-lightbox__caption {
+		max-block-size: 40%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+}
+
+.wp-block-cata-image-lightbox__image[hidden] {
+	display: none;
+}
+
+.wp-block-cata-image-lightbox__panel .wp-block-cata-image-lightbox__retry {
+	position: relative;
+	z-index: 4;
+	margin-block: auto;
+	min-height: 2.75rem;
+	font-size: 1rem;
+	padding: 0.5rem 1rem;
+	color: inherit;
+	background: var( --cata-image-lightbox-background );
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	cursor: pointer;
+}
+
 // Phone disclosures are removed from desktop layout entirely. Their media
 // query rules below opt them in without changing established desktop geometry.
 .wp-block-cata-image-lightbox__all-photos,
@@ -843,7 +871,7 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 		display: none;
 	}
 
-	.is-info-open .wp-block-cata-image-lightbox__navzone,
+	.is-info-open ~ .wp-block-cata-image-lightbox__navzone,
 	.is-cata-image-lightbox-index-open .wp-block-cata-image-lightbox__navzone {
 		display: none;
 	}

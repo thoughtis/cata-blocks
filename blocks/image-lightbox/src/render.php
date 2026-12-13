@@ -86,6 +86,7 @@ if ( in_array( $color_scheme, array( 'light only', 'dark only' ), true ) ) {
 // has taken it; the attribute is absent everywhere else.
 $wrapper_data = array(
 	'style'                 => $styles,
+	'data-cata-retry'       => __( 'Photo unavailable. Try again', 'cata' ),
 	'data-cata-ad-label'    => __( 'Advertisement', 'cata' ),
 	'data-cata-ad-counter'  => __( 'Ad', 'cata' ),
 	'data-cata-end-counter' => __( 'End of gallery', 'cata' ),
@@ -101,7 +102,7 @@ $prev_icon  = apply_filters( 'cata_blocks_image_lightbox_prev_icon', '←' );
 $next_icon  = apply_filters( 'cata_blocks_image_lightbox_next_icon', '→' );
 
 // Strip of thumbnails below the photo; filter to false for a bare gallery.
-$show_thumbs = apply_filters( 'cata_blocks_image_lightbox_show_thumbnails', true );
+$show_thumbs = $total > 1 && apply_filters( 'cata_blocks_image_lightbox_show_thumbnails', true );
 $thumbs_id   = $show_thumbs ? wp_unique_id( 'cata-image-lightbox-thumbs-' ) : '';
 
 // A curated gallery can exist without a body image. The featured photo is
