@@ -206,4 +206,75 @@ for (const loseViewportCapture of [false, true]) {
 	check(loseViewportCapture ? page.counter() === '4 / 4' : page.active() === page.endSlide, loseViewportCapture ? 'Losing the viewport capture must cancel the drag.' : 'Transferring implicit child capture to the viewport must preserve touch navigation.');
 	page.dom.window.close();
 }
+
+// Hold a real slide's decode so rapid controls cannot accidentally pass on cache hits.
+for (const action of ['next', 'reverse', 'reselect', 'close', 'reopen', 'stall']) {
+	const page = setup();
+	const order = [];
+	for (const name of ['open', 'slidechange', 'close']) {
+		page.document.addEventListener('slideshow:' + name, event => order.push(name + ':' + event.detail.currentIndex));
+	}
+	let release;
+	const delayed = new Promise(resolve => { release = resolve; });
+	const second = page.viewport.querySelectorAll('.wp-block-cata-image-lightbox__image')[1];
+	Object.defineProperty(second, 'complete', { value: false });
+	second.decode = () => delayed;
+	page.next();
+	if (action === 'next') {
+		page.next();
+	} else if (action === 'reverse') {
+		page.prev();
+	} else if (action === 'reselect') {
+		page.region.querySelector('.wp-block-cata-image-lightbox__thumb').click();
+	} else if (action === 'stall') {
+		await new Promise(resolve => setTimeout(resolve, 250));
+		check(page.counter() === '2 / 4', 'An unresolved decode must not freeze the gallery.');
+	} else {
+		page.dialog.close();
+		if (action === 'reopen') page.document.querySelector('.cata-image-lightbox-gallery-link button').click();
+	}
+	release();
+	await tick();
+	if (action === 'next') {
+		check(page.counter() === '3 / 4', 'Two fast turns must advance twice.');
+		check(order.join() === 'open:0,slidechange:2', 'Announce the actual opener first and skip superseded positions.');
+	} else if (action === 'stall') {
+		check(order.join() === 'open:0,slidechange:1', 'Late decoding must not repeat a view.');
+	} else {
+		check(page.counter() === '1 / 4' && !page.window.location.hash, action + ' must cancel the pending turn and leave the URL alone.');
+		check(!page.events.length, action + ' must not count a photo after cancellation.');
+	}
+	page.window.close();
+}
+
+{
+	const page = setup();
+	const grid = page.region.querySelector('.wp-block-cata-image-lightbox__all-photos');
+	grid.click();
+	check(page.viewport.hasAttribute('inert'), 'The grid must not let Tab reach covered controls.');
+	page.key('Escape');
+	check(!page.viewport.hasAttribute('inert') && page.document.activeElement === grid, 'Escape must restore the controls and grid opener.');
+	page.next();
+	page.next();
+	const image = page.active().querySelector('.wp-block-cata-image-lightbox__image');
+	image.dispatchEvent(new page.window.Event('error'));
+	const retry = page.active().querySelector('.wp-block-cata-image-lightbox__retry');
+	check(image.hidden && retry && retry.textContent, 'A failed photo offers a labeled retry.');
+	retry.click();
+	image.dispatchEvent(new page.window.Event('load'));
+	check(!image.hidden && !retry.isConnected && page.events.length === 2, 'Retry does not double-count this slide.');
+	page.dialog.close();
+
+	const article = page.document.createElement('article');
+	page.document.body.append(article);
+	const source = new page.window.DOMParser().parseFromString(fixture, 'text/html');
+	const event = new page.window.CustomEvent('cata-blocks:infinite-scroll:load', { detail: { article, source } });
+	page.document.dispatchEvent(event);
+	page.document.dispatchEvent(event);
+	const dialogs = page.document.querySelectorAll('dialog');
+	check(dialogs.length === 2 && dialogs[0].id !== dialogs[1].id, 'Repeated delivery must import one uniquely named gallery.');
+	dialogs[1].parentElement.querySelector('.cata-image-lightbox-gallery-link button').click();
+	check(!dialogs[0].open && dialogs[1].open, 'A detached curated opener must open its own article, never the landing gallery.');
+	page.window.close();
+}
 console.log(`End-card DOM: ${checks} checks passed.`);

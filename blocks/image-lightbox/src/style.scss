@@ -329,6 +329,34 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 	opacity: 0.8;
 }
 
+// Keep the image visible in a short landscape window. Long credits remain
+// scrollable, above the whole-image navigation targets.
+@media ( min-width: 600px ) {
+	.wp-block-cata-image-lightbox__caption {
+		max-block-size: 40%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+}
+
+.wp-block-cata-image-lightbox__image[hidden] {
+	display: none;
+}
+
+.wp-block-cata-image-lightbox__panel .wp-block-cata-image-lightbox__retry {
+	position: relative;
+	z-index: 4;
+	margin-block: auto;
+	min-height: 2.75rem;
+	font-size: 1rem;
+	padding: 0.5rem 1rem;
+	color: inherit;
+	background: var( --cata-image-lightbox-background, light-dark( #ffffff, #1a1a1a ) );
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	cursor: pointer;
+}
+
 // Phone disclosures are removed from desktop layout entirely. Their media
 // query rules below opt them in without changing established desktop geometry.
 .wp-block-cata-image-lightbox__all-photos,
@@ -721,7 +749,7 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 		margin: 0;
 		padding: 1rem 1rem 4rem;
 		color: inherit;
-		background-color: var(--cata-image-lightbox-background);
+		background-color: var( --cata-image-lightbox-background, light-dark( #ffffff, #1a1a1a ) );
 		box-shadow: 0 -0.25rem 1rem rgba(0, 0, 0, 0.2);
 		text-align: start;
 		overflow: hidden auto;
@@ -843,7 +871,7 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 		display: none;
 	}
 
-	.is-info-open .wp-block-cata-image-lightbox__navzone,
+	.is-info-open ~ .wp-block-cata-image-lightbox__navzone,
 	.is-cata-image-lightbox-index-open .wp-block-cata-image-lightbox__navzone {
 		display: none;
 	}
@@ -941,6 +969,8 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 		}
 	}
 
+	// Use the panel's color fallback for both overlays. WordPress may strip
+	// inline light-dark() values, leaving the underlying photo visible.
 	// The existing lazy thumbnail buttons become a grid only on request. The
 	// overlay is a sibling of the viewport, so the ad slide and its ancestors
 	// remain laid out and measurable underneath it.
@@ -957,7 +987,7 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 		gap: 0.5rem;
 		contain: inline-size;
 		padding: 0.75rem;
-		background-color: var(--cata-image-lightbox-background);
+		background-color: var( --cata-image-lightbox-background, light-dark( #ffffff, #1a1a1a ) );
 		overflow: hidden auto;
 		overscroll-behavior: contain;
 		scrollbar-width: thin;
@@ -973,6 +1003,10 @@ html:has( .wp-block-cata-image-lightbox__dialog:modal ) {
 		// The slot solve can spend spare height until the established landscape
 		// crop reaches square; object-fit keeps the image itself undistorted.
 		aspect-ratio: var(--cata-image-lightbox-grid-aspect-ratio, 4 / 3);
+
+		&:not(.is-active):not(:hover):not(:focus-visible) {
+			opacity: 0.8;
+		}
 	}
 }
 

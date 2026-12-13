@@ -33,6 +33,10 @@ const DOT_WINDOW_SIZE = 7;
 // doesn't compete with the active slide image download.
 const OPEN_EVENT_DELAY = 300;
 
+// Keep the previous image briefly for a smooth transition, but don't let a
+// slow download stall the controls. The preview takes over after this.
+const DECODE_BUDGET = 180;
+
 // How many photos a phone reader sees before the in-stream ad break. A
 // shorter gallery gets no break unless the theme opts in (see insertAdSlide).
 const AD_SLIDE_AFTER = 4;
@@ -59,7 +63,7 @@ const THUMB_GRID_ASPECT_PROPERTY = '--cata-image-lightbox-grid-aspect-ratio';
 
 // Galleries belonging to infinitely scrolled articles, keyed by the article
 // element their content images live in.
-const galleries = new Map();
+const galleries = new WeakMap();
 
 // How many articles have been given a gallery, so each one's ids stay unique.
 let articleCount = 0;
@@ -174,7 +178,7 @@ function wire() {
 function onArticleLoad( event ) {
 	const { article, source } = event.detail ?? {};
 
-	if ( ! article || ! source ) {
+	if ( ! article || ! source || galleries.has( article ) ) {
 		return;
 	}
 
@@ -212,7 +216,11 @@ function onArticleLoad( event ) {
 	}
 
 	galleries.set( article, gallery );
-	warnWhenUnwired( gallery, article );
+	// The imported, metadata-only opener can live outside the article.
+	galleries.set( region, gallery );
+	if ( ! region.querySelector( '.cata-image-lightbox-gallery-link' ) ) {
+		warnWhenUnwired( gallery, article );
+	}
 }
 
 /**
@@ -339,9 +347,9 @@ function onTriggerWarm( event ) {
  * @return {Object|null} The gallery, or null when the page has none.
  */
 function galleryFor( figure ) {
-	for ( const [ article, gallery ] of galleries ) {
-		if ( article.contains( figure ) ) {
-			return gallery;
+	for ( let node = figure; node; node = node.parentElement ) {
+		if ( galleries.has( node ) ) {
+			return galleries.get( node );
 		}
 	}
 
@@ -358,7 +366,7 @@ function galleryFor( figure ) {
 function triggerIndex( figure ) {
 	const index = Number( figure.dataset.cataImageLightboxIndex );
 
-	return Number.isInteger( index ) ? index : null;
+	return Number.isInteger( index ) && index >= 0 ? index : null;
 }
 
 /**
@@ -437,6 +445,52 @@ function createGallery( region ) {
 		slide.querySelector( '.wp-block-cata-image-lightbox__placeholder' )
 	);
 
+	// A failed photo must leave a usable slide, including when a neighbor
+	// failed before it was selected. Retrying never changes the slide or fires
+	// another view. Leave video playback and its poster policy alone.
+	images.forEach( ( image, index ) => {
+		if ( ! image || videos[ index ] ) {
+			return;
+		}
+		let retry;
+		const fallback = image.src;
+		const candidates = image.srcset;
+		function offerRetry() {
+			if ( retry ) {
+				return;
+			}
+			retry = document.createElement( 'button' );
+			retry.type = 'button';
+			retry.className = 'wp-block-cata-image-lightbox__retry';
+			retry.textContent = region.dataset.cataRetry || 'Photo unavailable. Try again';
+			if ( image.alt ) {
+				retry.setAttribute( 'aria-label', retry.textContent + ' — ' + image.alt );
+			}
+			image.hidden = true;
+			retry.addEventListener( 'click', () => {
+				panel?.focus( { preventScroll: true } );
+				retry.remove();
+				retry = null;
+				// WebKit can keep a failed responsive candidate on a same-URL
+				// retry. Alternate between the fallback and the candidate set.
+				image.hidden = false;
+				image.srcset = image.srcset ? '' : candidates;
+				image.src = fallback;
+				showPlaceholder( index );
+			} );
+			image.after( retry );
+		}
+		image.addEventListener( 'error', offerRetry );
+		image.addEventListener( 'load', () => {
+			image.hidden = false;
+			retry?.remove();
+			retry = null;
+		} );
+		if ( image.complete && ! image.naturalWidth && image.currentSrc ) {
+			offerRetry();
+		}
+	} );
+
 	const counter = region.querySelector(
 		'.wp-block-cata-image-lightbox__counter'
 	);
@@ -496,6 +550,10 @@ function createGallery( region ) {
 	const allPhotosButton = region.querySelector(
 		'.wp-block-cata-image-lightbox__all-photos'
 	);
+	if ( allPhotosButton && ( photoCount < 2 || ! thumbs.size ) ) {
+		allPhotosButton.remove();
+	}
+
 	const captionsById = new Map(
 		Array.from(
 			region.querySelectorAll(
@@ -529,6 +587,9 @@ function createGallery( region ) {
 		region.querySelector( '.wp-block-cata-image-lightbox__ad' )?.id ?? null;
 
 	let currentIndex = 0;
+	// Relative steps follow the reader's intent even during a pending decode.
+	let requestedIndex = 0;
+	let originalHash = '';
 
 	// Bumped on every open/navigation so a slow decode can't reveal a stale slide.
 	let navigation = 0;
@@ -734,8 +795,8 @@ function createGallery( region ) {
 	 * restored whenever the live media query no longer matches.
 	 */
 	function updatePhoneNavigation() {
-		const atStart = phoneMedia.matches && 0 === currentIndex;
-		const atEnd = phoneMedia.matches && currentIndex === slides.length - 1;
+		const atStart = phoneMedia.matches && 0 === requestedIndex;
+		const atEnd = phoneMedia.matches && requestedIndex === slides.length - 1;
 
 		if ( prevButton ) {
 			prevButton.disabled = atStart;
@@ -1026,6 +1087,7 @@ function createGallery( region ) {
 		}
 
 		indexOpen = false;
+		viewport?.removeAttribute( 'inert' );
 		syncMotion();
 		region.classList.remove( 'is-cata-image-lightbox-index-open' );
 		allPhotosButton?.setAttribute( 'aria-expanded', 'false' );
@@ -1043,12 +1105,13 @@ function createGallery( region ) {
 	 * Open the phone thumbnail grid and focus its current (or nearest) photo.
 	 */
 	function openIndex() {
-		if ( ! phoneMedia.matches || ! strip || ! allPhotosButton ) {
+		if ( ! phoneMedia.matches || ! strip || ! allPhotosButton || ! thumbs.size ) {
 			return;
 		}
 
 		closeInfo();
 		indexOpen = true;
+		viewport?.setAttribute( 'inert', '' );
 		syncMotion();
 		region.classList.add( 'is-cata-image-lightbox-index-open' );
 		allPhotosButton.setAttribute( 'aria-expanded', 'true' );
@@ -1134,6 +1197,7 @@ function createGallery( region ) {
 			?.classList.add( 'is-info-open' );
 		caption.hidden = false;
 		caption.classList.add( 'is-open' );
+		caption.scrollTop = 0;
 		hideRelatedContent();
 	}
 
@@ -1171,6 +1235,8 @@ function createGallery( region ) {
 			}
 
 			caption.hidden = phoneMedia.matches && button !== openInfoButton;
+			// Allow keyboard scrolling of long credits, including in landscape.
+			caption.tabIndex = 0;
 		} );
 
 		updatePhoneNavigation();
@@ -1202,6 +1268,7 @@ function createGallery( region ) {
 		navigation++;
 		show( index );
 		openScrollY = window.scrollY;
+		originalHash = window.location.hash;
 		dialog.showModal();
 		syncMotion();
 		updateDesktopThumbnailSources();
@@ -1219,11 +1286,21 @@ function createGallery( region ) {
 
 		// Delay the open event so the ad request it triggers doesn't compete
 		// with the active slide image download.
-		openEventTimer = setTimeout( () => {
-			openEventTimer = null;
-			setSlideHash();
-			dispatchLightboxEvent( 'slideshow:open' );
-		}, OPEN_EVENT_DELAY );
+		openEventTimer = setTimeout( announceOpen, OPEN_EVENT_DELAY );
+	}
+
+	// A fast first turn must still announce the opening photo before any
+	// change, ad or end-card event. Never announce a dismissed dialog.
+	function announceOpen() {
+		if ( null === openEventTimer || ! dialog.open ) {
+			return;
+		}
+		clearTimeout( openEventTimer );
+		openEventTimer = null;
+		// Themes can consume a one-use invitation hash as the dialog opens.
+		originalHash = window.location.hash;
+		setSlideHash();
+		dispatchLightboxEvent( 'slideshow:open' );
 	}
 
 	/**
@@ -1254,7 +1331,12 @@ function createGallery( region ) {
 	 * a frame so it lands after every popstate listener has had its turn.
 	 */
 	function restoreScroll() {
-		window.requestAnimationFrame( () => window.scrollTo( 0, openScrollY ) );
+		const y = openScrollY;
+		window.requestAnimationFrame( () => {
+			if ( ! dialog.open ) {
+				window.scrollTo( { top: y, behavior: 'instant' } );
+			}
+		} );
 	}
 
 	/**
@@ -1269,22 +1351,22 @@ function createGallery( region ) {
 	 * Step forward one slide. Phones stop at the end; desktop keeps wrapping.
 	 */
 	function next() {
-		if ( phoneMedia.matches && currentIndex === slides.length - 1 ) {
+		if ( phoneMedia.matches && requestedIndex === slides.length - 1 ) {
 			return;
 		}
 
-		showSlide( ( currentIndex + 1 ) % slides.length );
+		showSlide( ( requestedIndex + 1 ) % slides.length );
 	}
 
 	/**
 	 * Step back one slide. Phones stop at the start; desktop keeps wrapping.
 	 */
 	function prev() {
-		if ( phoneMedia.matches && 0 === currentIndex ) {
+		if ( phoneMedia.matches && 0 === requestedIndex ) {
 			return;
 		}
 
-		showSlide( ( currentIndex - 1 + slides.length ) % slides.length );
+		showSlide( ( requestedIndex - 1 + slides.length ) % slides.length );
 	}
 
 	/**
@@ -1294,6 +1376,7 @@ function createGallery( region ) {
 	 */
 	function show( index ) {
 		currentIndex = index;
+		requestedIndex = index;
 		syncMotion();
 
 		const photoIndex = photoIndexFor( index );
@@ -1416,6 +1499,9 @@ function createGallery( region ) {
 
 		closeOverlaysForNavigation();
 
+		const token = ++navigation;
+		requestedIndex = index;
+		updatePhoneNavigation();
 		if ( index === currentIndex ) {
 			return;
 		}
@@ -1423,22 +1509,30 @@ function createGallery( region ) {
 		warmAround( index );
 		showPlaceholder( index );
 
-		const token = ++navigation;
 		const img = images[ index ];
 
 		if ( waitForImage && img && ! img.complete ) {
+			let timer;
 			try {
-				await img.decode();
+				await Promise.race( [
+					img.decode(),
+					new Promise( ( resolve ) => {
+						timer = setTimeout( resolve, DECODE_BUDGET );
+					} ),
+				] );
 			} catch ( error ) {
-				// A failed load still switches slides; the alt text shows instead.
+				// The image error handler offers a retry on the selected slide.
+			} finally {
+				clearTimeout( timer );
 			}
 		}
 
 		// A newer navigation superseded this one while the image was decoding.
-		if ( token !== navigation ) {
+		if ( token !== navigation || ! dialog.open ) {
 			return;
 		}
 
+		announceOpen();
 		show( index );
 
 		if ( index === endSlidePosition ) {
@@ -1557,6 +1651,8 @@ function createGallery( region ) {
 
 		// A direct gesture supersedes a button navigation still waiting on decode.
 		navigation++;
+		requestedIndex = currentIndex;
+		updatePhoneNavigation();
 		closeOverlaysForNavigation();
 
 		const previousIndex = currentIndex > 0 ? currentIndex - 1 : null;
@@ -1829,7 +1925,7 @@ function createGallery( region ) {
 		window.history.replaceState(
 			window.history.state,
 			'',
-			window.location.pathname + window.location.search
+			window.location.pathname + window.location.search + originalHash
 		);
 	}
 
@@ -1854,6 +1950,7 @@ function createGallery( region ) {
 	// The dialog's native close event covers the close button, backdrop clicks,
 	// and Escape.
 	dialog.addEventListener( 'close', () => {
+		navigation++;
 		syncMotion();
 		clearTimeout( openEventTimer );
 		openEventTimer = null;
@@ -1870,6 +1967,7 @@ function createGallery( region ) {
 			restoreScroll();
 		} else {
 			clearSlideHash();
+			restoreScroll();
 		}
 
 		dispatchLightboxEvent( 'slideshow:close' );
@@ -2045,7 +2143,7 @@ function createGallery( region ) {
 			indexOpen ||
 			Boolean(
 				event.target.closest?.(
-					'.wp-block-cata-image-lightbox__caption, .wp-block-cata-image-lightbox__info, .wp-block-cata-image-lightbox__related, .wp-block-cata-image-lightbox__motion-toggle, .wp-block-cata-image-lightbox__slide--end a, .wp-block-cata-image-lightbox__slide--end button'
+					'.wp-block-cata-image-lightbox__caption, .wp-block-cata-image-lightbox__info, .wp-block-cata-image-lightbox__related, .wp-block-cata-image-lightbox__motion-toggle, .wp-block-cata-image-lightbox__retry, .wp-block-cata-image-lightbox__slide--end a, .wp-block-cata-image-lightbox__slide--end button'
 				)
 			),
 		{
